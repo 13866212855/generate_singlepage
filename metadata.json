@@ -1,0 +1,6 @@
+{
+  "name": "课点工坊 · 知识点单页教学演示生成器",
+  "description": "面向中小学、中职与高中教师的单页互动教学演示生成器，支持一键调用 Gemini 或提示词工厂生成离线可传播的 HTML 微型互动实验室。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
