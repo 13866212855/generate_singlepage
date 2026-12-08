@@ -675,6 +675,12 @@ export default function GeneratorWorkspace({
           >
             下载离线版
           </button>
+          <Link
+            href="/open/docs"
+            className="hover:text-blue-700 transition-colors whitespace-nowrap shrink-0"
+          >
+            开放嵌入 / API
+          </Link>
           {currentUser.role === 'admin' && (
             <Link
               href="/admin"
@@ -782,6 +788,9 @@ export default function GeneratorWorkspace({
         <button type="button" onClick={handleDownloadStandaloneGenerator} className="whitespace-nowrap shrink-0 underline">
           离线版
         </button>
+        <Link href="/open/docs" className="whitespace-nowrap shrink-0 underline">
+          开放嵌入
+        </Link>
         {currentUser.role === 'admin' && (
           <Link href="/admin" className="whitespace-nowrap shrink-0 underline text-blue-700 font-semibold">
             成员与平台管理

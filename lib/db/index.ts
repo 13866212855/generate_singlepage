@@ -112,6 +112,21 @@ function initSchema(db: Database.Database): void {
       detail TEXT,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS open_demo_cache (
+      cache_key TEXT PRIMARY KEY,
+      topic TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      grade TEXT NOT NULL,
+      preset TEXT NOT NULL,
+      title TEXT NOT NULL,
+      html TEXT NOT NULL,
+      char_count INTEGER NOT NULL,
+      hit_count INTEGER NOT NULL DEFAULT 0,
+      model TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      last_hit_at TEXT NOT NULL
+    );
   `);
 
   // Non-destructive mirror columns on users
@@ -146,6 +161,7 @@ function initSchema(db: Database.Database): void {
     CREATE UNIQUE INDEX IF NOT EXISTS idx_classes_platform_class_id
       ON classes(platform_class_id) WHERE platform_class_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_demos_owner_id ON teaching_demos(owner_id);
+    CREATE INDEX IF NOT EXISTS idx_open_demo_cache_last_hit ON open_demo_cache(last_hit_at);
   `);
 
   seedInitialData(db);
