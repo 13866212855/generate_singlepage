@@ -1,8 +1,11 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  AlertTriangle,
   BookOpen,
   Check,
   ChevronDown,
@@ -13,16 +16,20 @@ import {
   FilePlus2,
   FolderClock,
   ImagePlus,
+  KeyRound,
+  LogOut,
   Maximize2,
   Monitor,
   Play,
   RefreshCw,
   Settings2,
   Share2,
+  ShieldCheck,
   Smartphone,
   Square,
   Tablet,
   Trash2,
+  User,
   Wand2,
   X,
 } from 'lucide-react';
@@ -48,6 +55,8 @@ import {
   ProviderProtocol,
 } from '@/lib/ai-client';
 import { buildStandaloneGeneratorHtml } from '@/lib/standalone-exporter';
+import type { PublicAuthConfig } from '@/lib/auth/config';
+import type { SafeUser } from '@/lib/auth/session';
 
 type GeneratorMode = 'api' | 'prompt';
 type PreviewDevice = 'desktop' | 'tablet' | 'mobile';
@@ -62,8 +71,12 @@ interface HistoryItem {
   html: string;
 }
 
+interface GeneratorWorkspaceProps {
+  initialUser: SafeUser;
+  initialAuthConfig: PublicAuthConfig;
+}
+
 const LS_CONFIG = 'kd_studio_ai_config_v2';
-const LS_HISTORY = 'kd_studio_history_v1';
 
 const SUBJECTS: SubjectOption[] = [
   '语文',
@@ -96,7 +109,12 @@ const QUICK_REVISIONS = [
   '补充 2 条学生最容易踩坑的易错点对比图解',
 ];
 
-export default function GeneratorWorkspace() {
+export default function GeneratorWorkspace({
+  initialUser,
+  initialAuthConfig,
+}: GeneratorWorkspaceProps) {
+  const router = useRouter();
+  const [currentUser, setCurrentUser] = useState<SafeUser>(initialUser);
   const [form, setForm] = useState<TeacherFormState>(TOPIC_PRESETS[0].form);
   const [activePresetId, setActivePresetId] = useState<string>('three-views');
   const [mode, setMode] = useState<GeneratorMode>('api');
@@ -141,24 +159,42 @@ export default function GeneratorWorkspace() {
   const [specOpen, setSpecOpen] = useState<boolean>(false);
   const [copiedId, setCopiedId] = useState<string>('');
 
-  // Hydrate from localStorage after mount
+  // Account & Change Password modal
+  const [passwordOpen, setPasswordOpen] = useState<boolean>(false);
+  const [oldPassword, setOldPassword] = useState<string>('');
+  const [newPassword, setNewPassword] = useState<string>('');
+  const [confirmPassword, setConfirmPassword] = useState<string>('');
+  const [passwordError, setPasswordError] = useState<string>('');
+  const [passwordLoading, setPasswordLoading] = useState<boolean>(false);
+
+  // Hydrate AI config from localStorage and server demo history from /api/demos
   useEffect(() => {
+    let active = true;
     queueMicrotask(() => {
+      if (!active) return;
       try {
         const savedCfg = localStorage.getItem(LS_CONFIG);
         if (savedCfg) {
           const parsedCfg = JSON.parse(savedCfg) as Partial<AiProviderConfig>;
           setAiConfig({ ...DEFAULT_AI_CONFIG, ...parsedCfg });
         }
-        const savedHist = localStorage.getItem(LS_HISTORY);
-        if (savedHist) {
-          const parsed = JSON.parse(savedHist);
-          if (Array.isArray(parsed)) setHistory(parsed);
-        }
       } catch {
         // Ignore storage errors
       }
     });
+
+    fetch('/api/demos')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { demos?: HistoryItem[] } | null) => {
+        if (active && data && Array.isArray(data.demos)) {
+          setHistory(data.demos);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   const copyWithFeedback = async (id: string, text: string) => {
@@ -173,41 +209,106 @@ export default function GeneratorWorkspace() {
     }
   };
 
-  const pushHistory = (title: string, subject: string, grade: string, html: string) => {
-    const newItem: HistoryItem = {
-      id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      title,
-      subject,
-      grade,
-      createdAt: new Date().toLocaleString('zh-CN', {
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-      html,
-    };
-    setHistory((prev) => {
-      const next = [newItem, ...prev].slice(0, 25);
-      try {
-        localStorage.setItem(LS_HISTORY, JSON.stringify(next));
-      } catch {
-        // Ignore quota overflow
-      }
-      return next;
+  const formatHistoryTime = (isoOrDisplay: string) => {
+    const d = new Date(isoOrDisplay);
+    if (Number.isNaN(d.getTime())) return isoOrDisplay;
+    return d.toLocaleString('zh-CN', {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
     });
   };
 
-  const deleteHistoryItem = (id: string) => {
-    setHistory((prev) => {
-      const next = prev.filter((item) => item.id !== id);
+  const pushHistory = (title: string, subject: string, grade: string, html: string) => {
+    const tempId = `temp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const optimisticItem: HistoryItem = {
+      id: tempId,
+      title,
+      subject,
+      grade,
+      createdAt: new Date().toISOString(),
+      html,
+    };
+    setHistory((prev) => [optimisticItem, ...prev].slice(0, 30));
+
+    fetch('/api/demos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, subject, grade, html }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { demo?: HistoryItem } | null) => {
+        if (data?.demo) {
+          const savedDemo = data.demo;
+          setHistory((prev) =>
+            prev.map((item) => (item.id === tempId ? savedDemo : item))
+          );
+        }
+      })
+      .catch(() => {});
+  };
+
+  const deleteHistoryItem = async (id: string) => {
+    setHistory((prev) => prev.filter((item) => item.id !== id));
+    if (!id.startsWith('temp_')) {
       try {
-        localStorage.setItem(LS_HISTORY, JSON.stringify(next));
+        await fetch(`/api/demos/${encodeURIComponent(id)}`, { method: 'DELETE' });
       } catch {
-        // Ignore
+        // Ignore network errors on delete
       }
-      return next;
-    });
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // Ignore
+    }
+    router.replace('/login');
+    router.refresh();
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordError('');
+    if (!oldPassword || !newPassword) {
+      setPasswordError('请输入原密码和新密码');
+      return;
+    }
+    if (newPassword.length < 6) {
+      setPasswordError('新密码长度至少为 6 位');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('两次输入的新密码不一致');
+      return;
+    }
+
+    setPasswordLoading(true);
+    try {
+      const res = await fetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ oldPassword, newPassword }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPasswordError(data?.error || '密码修改失败');
+        return;
+      }
+      setCurrentUser((u) => ({ ...u, mustChangePassword: false }));
+      setOldPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPasswordOpen(false);
+      setGenNotice(data?.message || '密码修改成功');
+    } catch {
+      setPasswordError('网络请求失败，请稍后重试');
+    } finally {
+      setPasswordLoading(false);
+    }
   };
 
   const applyPreset = (presetId: string) => {
@@ -555,7 +656,7 @@ export default function GeneratorWorkspace() {
             onClick={() => setHistoryOpen(true)}
             className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
           >
-            历史记录 ({history.length})
+            我的作品 ({history.length})
           </button>
           <button
             type="button"
@@ -569,21 +670,79 @@ export default function GeneratorWorkspace() {
             onClick={handleDownloadStandaloneGenerator}
             className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            下载离线版生成器
+            下载离线版
           </button>
+          {currentUser.role === 'admin' && (
+            <Link
+              href="/admin"
+              className="inline-flex items-center gap-1 text-blue-700 hover:text-blue-900 font-semibold whitespace-nowrap shrink-0"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              成员与平台管理
+            </Link>
+          )}
         </nav>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={openSettings}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Settings2 className="w-3.5 h-3.5" />
-            <span className="truncate max-w-[180px]">模型设置 · {aiConfig.textModel}</span>
+            <span className="hidden sm:inline truncate max-w-[140px]">模型 · {aiConfig.textModel}</span>
+            <span className="sm:hidden">模型</span>
           </button>
+
+          <div className="flex items-center gap-1.5 pl-2 border-l border-slate-200">
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 whitespace-nowrap max-w-[120px] truncate">
+              <User className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              {currentUser.name}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setPasswordError('');
+                setPasswordOpen(true);
+              }}
+              title="修改密码"
+              className="p-1.5 text-slate-500 hover:text-blue-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="退出登录"
+              className="p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </header>
+
+      {/* Initial Password Change Reminder */}
+      {currentUser.mustChangePassword && (
+        <div className="bg-amber-50 border-b border-amber-200 px-6 py-2.5">
+          <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+              <span>当前账号仍在使用系统初始密码，为了保障作品库与管理安全，请尽快修改登录密码。</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPasswordError('');
+                setPasswordOpen(true);
+              }}
+              className="px-3 py-1 font-semibold bg-amber-700 hover:bg-amber-800 text-white rounded-md cursor-pointer"
+            >
+              立即修改密码
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Hero / Value Proposition Strip */}
       <section className="max-w-[1440px] w-full mx-auto px-6 pt-5 pb-3">
@@ -612,14 +771,19 @@ export default function GeneratorWorkspace() {
           三视图样板
         </button>
         <button type="button" onClick={() => setHistoryOpen(true)} className="whitespace-nowrap shrink-0 underline tabular-nums">
-          历史 ({history.length})
+          作品 ({history.length})
         </button>
         <button type="button" onClick={() => setSpecOpen(true)} className="whitespace-nowrap shrink-0 underline">
           教学规范
         </button>
         <button type="button" onClick={handleDownloadStandaloneGenerator} className="whitespace-nowrap shrink-0 underline">
-          下载离线生成器
+          离线版
         </button>
+        {currentUser.role === 'admin' && (
+          <Link href="/admin" className="whitespace-nowrap shrink-0 underline text-blue-700 font-semibold">
+            成员与平台管理
+          </Link>
+        )}
       </div>
 
       {/* Main Split Workspace */}
@@ -1300,7 +1464,9 @@ export default function GeneratorWorkspace() {
       {/* Footer */}
       <footer className="max-w-[1440px] w-full mx-auto px-6 py-4 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/80">
         <span>课点工坊 · 生成的 HTML 单文件支持微信 / QQ / U 盘传播，学生双击即可在浏览器离线学习。</span>
-        <span>默认模型：{aiConfig.textModel}（文本）/ {aiConfig.imageModel}（配图）· 历史记录存于本地浏览器。</span>
+        <span>
+          当前账号：{currentUser.name}（{currentUser.role === 'admin' ? '管理员' : '教师'}）· 作品历史自动同步至服务端工作区
+        </span>
       </footer>
 
       {/* Model Settings Modal */}
@@ -1490,7 +1656,7 @@ export default function GeneratorWorkspace() {
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
                   <FolderClock className="w-5 h-5 text-slate-700" />
-                  <h2 className="text-lg font-bold text-slate-900">本地历史记录</h2>
+                  <h2 className="text-lg font-bold text-slate-900">我的教学作品库</h2>
                 </div>
                 <button
                   type="button"
@@ -1504,7 +1670,7 @@ export default function GeneratorWorkspace() {
               <div className="overflow-y-auto clean-scroll flex-1 space-y-2.5 pr-1">
                 {history.length === 0 ? (
                   <p className="text-sm text-slate-500 py-8 text-center">
-                    暂无生成历史。每次生成或粘贴预览的教学页面都会自动保存在这里。
+                    暂无保存的教学演示。每次生成或粘贴预览的教学页面都会自动保存在您的个人账户名下。
                   </p>
                 ) : (
                   history.map((item) => (
@@ -1515,7 +1681,7 @@ export default function GeneratorWorkspace() {
                       <div className="min-w-0">
                         <div className="text-sm font-semibold text-slate-900 truncate">{item.title}</div>
                         <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                          {item.grade} · {item.subject} · {item.createdAt}
+                          {item.grade} · {item.subject} · {formatHistoryTime(item.createdAt)}
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -1524,7 +1690,7 @@ export default function GeneratorWorkspace() {
                           onClick={() => {
                             setPreviewHtml(item.html);
                             setPreviewTitle(item.title);
-                            setPreviewMeta(`${item.grade}${item.subject} · 来自本地历史`);
+                            setPreviewMeta(`${item.grade}${item.subject} · 来自我的作品库`);
                             setPreviewStatus('ready');
                             setHistoryOpen(false);
                           }}
@@ -1545,6 +1711,111 @@ export default function GeneratorWorkspace() {
                   ))
                 )}
               </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Change Password Modal */}
+      <AnimatePresence>
+        {passwordOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-4"
+            onClick={() => setPasswordOpen(false)}
+          >
+            <motion.div
+              initial={{ scale: 0.97, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.97, opacity: 0 }}
+              transition={{ duration: 0.15 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-xl"
+            >
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-lg font-bold text-slate-900">修改登录密码</h2>
+                <button
+                  type="button"
+                  onClick={() => setPasswordOpen(false)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {initialAuthConfig.mode === 'platform' && currentUser.role !== 'admin' && (
+                <div className="mb-4 p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 leading-relaxed">
+                  当前为平台统一认证模式，修改密码将同步更新您在「{initialAuthConfig.platformName}」的登录密码。
+                </div>
+              )}
+
+              <form onSubmit={handleChangePassword} className="space-y-3.5">
+                <div>
+                  <label htmlFor="oldPwdField" className="block text-xs font-semibold text-slate-700 mb-1">
+                    原密码
+                  </label>
+                  <input
+                    id="oldPwdField"
+                    type="password"
+                    autoComplete="current-password"
+                    value={oldPassword}
+                    onChange={(e) => setOldPassword(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="newPwdField" className="block text-xs font-semibold text-slate-700 mb-1">
+                    新密码（至少 6 位）
+                  </label>
+                  <input
+                    id="newPwdField"
+                    type="password"
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="confirmPwdField" className="block text-xs font-semibold text-slate-700 mb-1">
+                    确认新密码
+                  </label>
+                  <input
+                    id="confirmPwdField"
+                    type="password"
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  />
+                </div>
+
+                {passwordError && (
+                  <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
+                    {passwordError}
+                  </div>
+                )}
+
+                <div className="pt-2 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPasswordOpen(false)}
+                    className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={passwordLoading}
+                    className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50 cursor-pointer"
+                  >
+                    {passwordLoading ? '提交中...' : '确认修改'}
+                  </button>
+                </div>
+              </form>
             </motion.div>
           </motion.div>
         )}

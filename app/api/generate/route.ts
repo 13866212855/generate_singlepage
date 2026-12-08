@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getAuthenticatedUser } from '@/lib/auth/session';
 
 interface ChatMessageInput {
   role: 'system' | 'user' | 'assistant';
@@ -127,6 +128,10 @@ function drainSseBuffer(buffer: string): {
 
 export async function POST(req: NextRequest) {
   try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      return NextResponse.json({ error: '请先登录后再使用生成功能' }, { status: 401 });
+    }
     const body = (await req.json()) as GenerateRequestBody;
 
     const baseUrl = normalizeBaseUrl(

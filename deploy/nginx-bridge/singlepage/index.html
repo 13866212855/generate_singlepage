@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<!--
+  单点入口跳转页（部署在平台入口 nginx 上，与平台同源，读取平台 localStorage 凭证后跳到课点工坊）。
+  安装位置：D:\nginx\html\singlepage\index.html
+  nginx 配置：在平台学生端（7669）server 块内、location / 之后添加 /singlepage 与 /singlepage/ 的 location。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>进入课点工坊 · 知识点单页教学演示生成器</title>
+<style>
+  body { margin: 0; font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif; background: #f8fafc; color: #0f172a; }
+  .box { max-width: 460px; margin: 12vh auto 0; padding: 28px 24px; background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; text-align: center; box-shadow: 0 1px 3px rgba(15,23,42,0.06); }
+  .sub { font-size: 12px; font-weight: 600; color: #1d4ed8; margin-bottom: 6px; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  p { font-size: 14px; line-height: 1.8; color: #475569; margin: 0 0 16px; }
+  .btn { display: inline-block; margin: 4px; padding: 10px 18px; background: #1d4ed8; color: #fff; text-decoration: none; border-radius: 8px; font-size: 14px; font-weight: 600; }
+  .btn.secondary { background: #fff; color: #334155; border: 1px solid #cbd5e1; }
+  .links { display: none; }
+</style>
+</head>
+<body>
+<div class="box">
+  <div class="sub">个性化学习平台 · 教师工作台</div>
+  <h1>课点工坊 · 单页教学演示生成器</h1>
+  <p id="msg">正在使用个性化学习平台教师账号进入，请稍候...</p>
+  <p id="links" class="links">
+    <a class="btn" href="/">先登录个性化学习平台</a>
+    <a class="btn secondary" id="direct" href="/login">用账号密码登录课点工坊</a>
+  </p>
+</div>
+<script>
+(function () {
+  var SINGLEPAGE_PORT = 7906;
+  var TOKEN_KEY = 'token';
+
+  var token = '';
+  try {
+    token = window.localStorage.getItem(TOKEN_KEY) || '';
+  } catch (e) {
+    token = '';
+  }
+
+  var base = 'http://' + (window.location.hostname || '192.168.123.3') + ':' + SINGLEPAGE_PORT;
+
+  if (token) {
+    window.location.replace(base + '/sso#t=' + encodeURIComponent(token));
+    return;
+  }
+
+  document.getElementById('msg').innerHTML =
+    '还没有登录个性化学习平台，或者登录已过期。<br>请先在平台登录教师账号，再从平台入口进入课点工坊。';
+  document.getElementById('direct').href = base + '/login';
+  document.getElementById('links').style.display = 'block';
+})();
+</script>
+</body>
+</html>
