@@ -46,31 +46,36 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: '请填写真实姓名（不超过 32 字）' }, { status: 400 });
   }
 
-  const db = getDb();
-  const exists = db.prepare('SELECT id FROM users WHERE username = ?').get(username);
-  if (exists) {
-    return NextResponse.json({ error: '该用户名已被注册' }, { status: 409 });
+  try {
+    const db = getDb();
+    const exists = db.prepare('SELECT id FROM users WHERE username = ?').get(username);
+    if (exists) {
+      return NextResponse.json({ error: '该用户名已被注册' }, { status: 409 });
+    }
+
+    const id = `tch-loc-${crypto.randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+    const hash = bcrypt.hashSync(password, 10);
+
+    db.prepare(
+      `INSERT INTO users (
+        id, username, password_hash, name, role, is_disabled, must_change_password,
+        created_at, updated_at, platform_status
+      ) VALUES (?, ?, ?, ?, 'teacher', 0, 0, ?, ?, 'ok')`
+    ).run(id, username, hash, name, now, now);
+
+    const created = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as DbUser;
+    const token = signPortalToken({
+      sub: created.id,
+      username: created.username,
+      role: 'teacher',
+    });
+
+    const res = NextResponse.json({ user: toSafeUser(created), classIds: [] }, { status: 201 });
+    attachSessionCookie(res, token, req);
+    return res;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '注册失败';
+    return NextResponse.json({ error: msg }, { status: 500 });
   }
-
-  const id = `tch-loc-${crypto.randomUUID().slice(0, 8)}`;
-  const now = new Date().toISOString();
-  const hash = bcrypt.hashSync(password, 10);
-
-  db.prepare(
-    `INSERT INTO users (
-      id, username, password_hash, name, role, is_disabled, must_change_password,
-      created_at, updated_at, platform_status
-    ) VALUES (?, ?, ?, ?, 'teacher', 0, 0, ?, ?, 'ok')`
-  ).run(id, username, hash, name, now, now);
-
-  const created = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as DbUser;
-  const token = signPortalToken({
-    sub: created.id,
-    username: created.username,
-    role: 'teacher',
-  });
-
-  const res = NextResponse.json({ user: toSafeUser(created), classIds: [] }, { status: 201 });
-  attachSessionCookie(res, token, req);
-  return res;
 }

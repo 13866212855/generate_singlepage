@@ -37,54 +37,59 @@ export async function POST(req: NextRequest) {
 
   const db = getDb();
 
-  // Super Admin stays local in both local and platform modes
-  const localAdmin = db
-    .prepare("SELECT * FROM users WHERE username = ? AND role = 'admin' AND platform_user_id IS NULL LIMIT 1")
-    .get(username) as DbUser | undefined;
-
-  if (localAdmin) {
-    if (!bcrypt.compareSync(password, localAdmin.password_hash)) {
-      return NextResponse.json({ error: '账号或密码错误' }, { status: 401 });
-    }
-    if (localAdmin.is_disabled === 1) {
-      return NextResponse.json({ error: '该管理员账号已被禁用' }, { status: 403 });
-    }
-    const token = signPortalToken({
-      sub: localAdmin.id,
-      username: localAdmin.username,
-      role: 'admin',
-    });
-    const res = NextResponse.json({ user: toSafeUser(localAdmin), classIds: [] });
-    attachSessionCookie(res, token, req);
-    return res;
-  }
-
-  if (getAuthMode() === 'local') {
-    const localUser = db
-      .prepare('SELECT * FROM users WHERE username = ? LIMIT 1')
+  try {
+    // Super Admin stays local in both local and platform modes
+    const localAdmin = db
+      .prepare("SELECT * FROM users WHERE username = ? AND role = 'admin' AND platform_user_id IS NULL LIMIT 1")
       .get(username) as DbUser | undefined;
 
-    if (!localUser || !bcrypt.compareSync(password, localUser.password_hash)) {
-      return NextResponse.json({ error: '账号或密码错误' }, { status: 401 });
-    }
-    if (localUser.is_disabled === 1) {
-      return NextResponse.json({ error: '账号已被禁用，请联系管理员' }, { status: 403 });
-    }
-    if (localUser.role !== 'teacher' && localUser.role !== 'admin') {
-      return NextResponse.json({ error: '本应用仅限教师与管理员登录' }, { status: 403 });
+    if (localAdmin) {
+      if (!bcrypt.compareSync(password, localAdmin.password_hash)) {
+        return NextResponse.json({ error: '账号或密码错误' }, { status: 401 });
+      }
+      if (localAdmin.is_disabled === 1) {
+        return NextResponse.json({ error: '该管理员账号已被禁用' }, { status: 403 });
+      }
+      const token = signPortalToken({
+        sub: localAdmin.id,
+        username: localAdmin.username,
+        role: 'admin',
+      });
+      const res = NextResponse.json({ user: toSafeUser(localAdmin), classIds: [] });
+      attachSessionCookie(res, token, req);
+      return res;
     }
 
-    const token = signPortalToken({
-      sub: localUser.id,
-      username: localUser.username,
-      role: localUser.role,
-    });
-    const res = NextResponse.json({
-      user: toSafeUser(localUser),
-      classIds: getTeacherClassIds(localUser.id),
-    });
-    attachSessionCookie(res, token, req);
-    return res;
+    if (getAuthMode() === 'local') {
+      const localUser = db
+        .prepare('SELECT * FROM users WHERE username = ? LIMIT 1')
+        .get(username) as DbUser | undefined;
+
+      if (!localUser || !bcrypt.compareSync(password, localUser.password_hash)) {
+        return NextResponse.json({ error: '账号或密码错误' }, { status: 401 });
+      }
+      if (localUser.is_disabled === 1) {
+        return NextResponse.json({ error: '账号已被禁用，请联系管理员' }, { status: 403 });
+      }
+      if (localUser.role !== 'teacher' && localUser.role !== 'admin') {
+        return NextResponse.json({ error: '本应用仅限教师与管理员登录' }, { status: 403 });
+      }
+
+      const token = signPortalToken({
+        sub: localUser.id,
+        username: localUser.username,
+        role: localUser.role,
+      });
+      const res = NextResponse.json({
+        user: toSafeUser(localUser),
+        classIds: getTeacherClassIds(localUser.id),
+      });
+      attachSessionCookie(res, token, req);
+      return res;
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '登录服务初始化失败';
+    return NextResponse.json({ error: msg, code: 'CONFIG_ERROR' }, { status: 500 });
   }
 
   // Platform mode: proxy to personlearning

@@ -43,6 +43,29 @@
 - 仓库若约定 CRLF，用 Write 工具新建的文件是 LF，写完统一转 CRLF 再交付。
 - 生成的 env/密钥文件不入库；bat 里写死的试运行密钥视为公开值，验证完删除容器。
 
+### 10. Next.js 构建期静态固化 `AUTH_MODE` 与登录页卡死「正在加载认证配置...」
+
+Next.js App Router 下，`GET /api/auth/config` 和 `GET /api/health` 若不显式声明 `export const dynamic = 'force-dynamic';` 和 `Cache-Control: no-store`，`next build` 会把构建期默认 `AUTH_MODE=local` 静态缓存进构建产物，运行时改环境变量也不生效。另外，如果 `/login`、`/register` 做成纯客户端组件并在 `useEffect` 拉完 `/api/auth/config` 才渲染表单，一旦遇到容器刚改完配置重启或脚本缓存错位，页面会一直卡在「正在加载认证配置...」。修复：路由加 `force-dynamic` + `no-store`，`/login` 与 `/register` 改为动态 Server Component 服务端直出 `initialConfig`。
+
+### 11. 跨站 `iframe` 拒收 Cookie 与局域网 HTTP 误开 `Secure`
+
+在 AI Studio 等 HTTPS 嵌入 `iframe` 预览场景下，若会话 Cookie 只写 `SameSite=Lax`（或未加 `Secure`），浏览器会直接静默丢弃 Cookie——接口返回 200 但跳回首页马上又被踢回 `/login`。反过来，若根据 `APP_URL=https://...` 一刀切开启 `Secure`，局域网 `http://192.168.x.x:7906` 访问时浏览器也会拒收 `Secure` Cookie。修复：优先按请求头（`COOKIE_SECURE` / `x-forwarded-proto` 首段 / `origin` / `referer`）区分 HTTPS 与明文 HTTP，且前端登录与 `/sso` 成功后立即调一次 `/api/auth/me` 自检 Cookie 写入状态，并在 `/sso` 提供「检查第三方 Cookie」自检与操作指南。
+
+### 12. ngrok / 统一反代网关导致 `/health` 返回 HTML 与隧道超时
+
+当平台通过 ngrok（如 `https://xxx.ngrok-free.app`）或 nginx 统一反代前端 + `/api/*` 时：
+- ngrok 免费隧道对未带特定请求头的调用可能返回拦截警告 HTML 页，因此服务端所有平台 `fetch()` 必须附带 `'ngrok-skip-browser-warning': 'true'`。
+- 统一反代通常只将 `/api/*` 转发给后端，`/health` 会落回前端 SPA 的 `index.html`（200 `text/html`），导致 `platformHealthCheck()` 误判平台不可用。修复：`/health` 返回非 JSON（`BAD_RESPONSE`）或 404 时自动回退探测 `/api/auth/public/classes`。
+- 走公网隧道延迟显著高于内网，建议 `PLATFORM_TIMEOUT_MS` 设为 `10000`（而非 `6000`）。
+
+### 13. 环境变量带引号、`PLATFORM_SSO_ENABLED=false` 未拦截、以及 `local` 模式静默迷惑用户
+
+云端 Secrets 弹窗或手工编辑常误加引号（如 `"platform"`）、前后空格或网址末尾 `/`，必须用 `cleanEnvValue()` 清洗并统一小写枚举；`PLATFORM_SSO_ENABLED=false` 时后端 `/api/auth/sso` 必须同步拒绝（403 `SSO_DISABLED`），不能只靠前端隐藏按钮；同时在登录页右上角明示当前模式徽章，并在 `local` 模式 401 报错中提醒「当前处于本地独立模式，不会请求外部平台」，避免排查时误以为密码错误。
+
+### 14. 教师无班级或返回 `null` 导致登录 502
+
+平台接口在教师尚未分配班级时可能返回 `{ classInfo: null }`、`{ classes: null }` 或 `NO_CLASS` / `CLASS_NOT_FOUND`。`platformGetTeacherClassInfo` 与 `platformGetSubjectTeacherInfo` 均须兼容返回 `[]`，不能按结构异常抛出 502。
+
 ## 验证方法（接入代码必须过这一关）
 
 沙盒里没有 Windows 命令行 / PowerShell / nginx / 真实平台，bat 与 nginx 只能逐行推敲，**代码行为靠桩平台验证**。范例达到了：直连断言 175 条（5 阶段）+ 真实 server 端到端 55 条 + 变异测试。
@@ -53,8 +76,8 @@
    - D：同一目录改 `deny` 策略（调平台前拦截已知学生、首次仍走平台、教师不受影响、上阶段数据还在）；
    - L：local 模式全新库（回归：演示数据、注册、本地登录一切如旧）；
    - M：先 local 初始化再切 platform（存量数据保留、演示账号不重复）；
-   - R：每处修复的回归（熔断误触、教师权限残留、错误映射、缓存三态、结构校验、合并、限流）。
-3. **端到端**：用生产构建 + 真实 `server.ts` 起完整服务，断言页面渲染与前端 bundle 里的模式文案（确认前端按模式显隐）、公开配置 JSON、跨角色 403、平台挂起→超时 503、宕机→熔断打开→已登录用户不受影响→恢复后熔断关闭、管理端接口。
+   - R：每处修复的回归（熔断误触、教师权限残留、错误映射、缓存三态、结构校验、合并、限流、**带引号环境变量解析、`PLATFORM_SSO_ENABLED=false` 返回 403、`/health` 返回 SPA HTML 回退、`ngrok-skip-browser-warning` 请求头、HTTPS `iframe` Cookie `SameSite=None; Secure` vs 局域网 HTTP `SameSite=Lax`**）。
+3. **端到端**：用生产构建 + 真实服务（或 `next start`）起完整服务，断言 `/login` 与 `/register` SSR 直出（不含加载中占位）、`/api/auth/config` 动态随环境变量切换且带 `no-store`、前端页面模式徽章文案、公开配置 JSON、跨角色 403、平台挂起→超时 503、宕机→熔断打开→已登录用户不受影响→恢复后熔断关闭、管理端接口。
 4. **变异测试**：把关键修复临时改回错误写法（沙盒副本！），对应断言必须变红，否则断言是"怎么跑都过"的假覆盖；改完从真实仓库重新同步副本。
 5. 静态关：`tsc --noEmit`、eslint、`next build`（或目标栈的构建）全绿；换行符清点（每个改过的文件 CRLF 数 == 总行数）；确认沙盒里自建的测试脚本没有残留进真实仓库；确认 `.git` 里没有 index.lock（沙盒/子代理跑过 git 会留下）。
 6. **没验证过的要明说**：与真实平台的联调、bat/nginx 的实跑，属于教师机上的用户操作；交付说明里列出"已在沙盒验证"与"需在教师机确认"两份清单。

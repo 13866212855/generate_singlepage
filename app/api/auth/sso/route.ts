@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAuthMode } from '@/lib/auth/config';
+import { getAuthMode, isSsoEnabled } from '@/lib/auth/config';
 import { checkRateLimit } from '@/lib/auth/rateLimit';
 import { attachSessionCookie, signPortalToken, toSafeUser } from '@/lib/auth/session';
 import {
@@ -20,9 +20,15 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  if (getAuthMode() !== 'platform') {
+  if (getAuthMode() !== 'platform' || !isSsoEnabled()) {
     return NextResponse.json(
-      { error: '当前处于本地独立模式，未启用平台单点登录', code: 'SSO_DISABLED' },
+      {
+        error:
+          getAuthMode() !== 'platform'
+            ? '当前处于本地独立模式，未启用平台单点登录'
+            : '当前已关闭平台单点登录（PLATFORM_SSO_ENABLED=false），请使用账号密码登录',
+        code: 'SSO_DISABLED',
+      },
       { status: 403 }
     );
   }

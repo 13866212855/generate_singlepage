@@ -74,15 +74,35 @@ export function verifyPortalToken(token: string): PortalJwtPayload | null {
 }
 
 function isHttpsRequest(req?: NextRequest): boolean {
-  if (process.env.COOKIE_SECURE === 'true') return true;
+  const cookieSecureEnv = process.env.COOKIE_SECURE?.trim().replace(/^["']|["']$/g, '').toLowerCase();
+  if (cookieSecureEnv === 'true') return true;
+  if (cookieSecureEnv === 'false') return false;
   if (!req) return false;
-  const proto = req.headers.get('x-forwarded-proto');
-  if (proto === 'https') return true;
+  const fwdProto = req.headers.get('x-forwarded-proto');
+  if (fwdProto) {
+    const first = fwdProto.split(',')[0]?.trim().toLowerCase();
+    if (first === 'https') return true;
+  }
+  if (req.headers.get('x-forwarded-ssl')?.trim().toLowerCase() === 'on') return true;
+  const origin = req.headers.get('origin') || '';
+  if (origin.startsWith('https://')) return true;
+  const referer = req.headers.get('referer') || '';
+  if (referer.startsWith('https://')) return true;
   try {
-    return req.nextUrl.protocol === 'https:';
+    if (req.nextUrl.protocol === 'https:') return true;
   } catch {
+    // Ignore
+  }
+  if (origin.startsWith('http://') || referer.startsWith('http://')) {
     return false;
   }
+  const host = (req.headers.get('host') || '').toLowerCase();
+  if (host.startsWith('127.0.0.1') || host.startsWith('localhost')) {
+    return false;
+  }
+  const appUrl = process.env.APP_URL?.trim() || '';
+  if (appUrl.startsWith('https://')) return true;
+  return false;
 }
 
 export function attachSessionCookie(res: NextResponse, token: string, req?: NextRequest): void {

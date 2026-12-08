@@ -69,3 +69,13 @@ location /caozuoti/ {
 - 回滚：`redeploy.bat` 里 `AUTH_MODE` 改回 `local` 重跑。已认领的旧账号仍用原本地密码；切换后新建的镜像账号无本地密码，登录提示"未设置本地密码"（预期）。nginx 跳转页可留着不删，无害。
 - 平台侧唯一的改动（跳转页 + location）可随时用备份还原。
 - 第二步（服务账号定时同步、缩短角色变化滞后）留待观察后再做；第一步不带服务账号也能完整运行。
+
+## 7. 云端预览 / ngrok 统一反代网关部署要点
+
+若在云端容器（如 AI Studio 预览）中对接外部学习平台，注意以下与局域网 Docker 不同的规则：
+
+1. **网络可达性**：云端容器无法访问 `http://adaptive-learning-backend:3000` 或 `192.168.x.x`，`PLATFORM_BASE_URL` 必须填平台公网 `https://...` 地址。
+2. **统一反代网关（如 nginx + ngrok）**：当 `https://xxx.ngrok-free.app` 同时作为前端入口和 `/api/*` 反代时，`PLATFORM_BASE_URL` 与 `PLATFORM_WEB_URL` **均填写同一域名**（末尾不加 `/`，不带双引号）；因走公网隧道延迟较高，`PLATFORM_TIMEOUT_MS` 建议设为 `10000`。
+3. **SSO 跳转前提**：只有当该公网入口的 nginx 已部署好 `/<应用名>/` 跳转页时，才将 `PLATFORM_SSO_ENABLED` 设为 `true`；否则先设为 `false`，先用账号密码直登验证。
+4. **AI Studio 等云端控制台生效确认**：修改右上角设置（⚙️）或 Secrets 中的 `AUTH_MODE=platform` 等环境变量并重启服务后，务必刷新 `/login` 观察右上角模式徽章是否从「本地独立模式」变为「平台统一认证模式」，确认环境变量真正注入成功。
+

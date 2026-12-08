@@ -113,6 +113,7 @@ async function platformFetchJson<T>(
       ...fetchOpts,
       headers: {
         'Content-Type': 'application/json',
+        'ngrok-skip-browser-warning': 'true',
         ...(customHeaders || {}),
       },
       signal: controller.signal,
@@ -228,10 +229,11 @@ export async function platformGetTeacherClassInfo(
         method: 'GET',
         headers: { Authorization: `Bearer ${token}` },
       },
-      (d): d is { classInfo: Record<string, unknown> } =>
-        isObject(d) && isObject(d.classInfo) && typeof d.classInfo.id === 'number'
+      (d): d is { classInfo: Record<string, unknown> | null } =>
+        isObject(d) && (d.classInfo === null || (isObject(d.classInfo) && typeof d.classInfo.id === 'number'))
     );
     const c = res.classInfo;
+    if (!c) return [];
     const rawName =
       typeof c.className === 'string'
         ? c.className
@@ -263,34 +265,43 @@ export async function platformGetSubjectTeacherInfo(
   rawToken: string
 ): Promise<PlatformTeacherClassInfo[]> {
   const token = validateCredentialFormat(rawToken);
-  const res = await platformFetchJson(
-    '/api/parent/subject-teacher/info',
-    {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${token}` },
-    },
-    (d): d is { classes: Array<Record<string, unknown>> } =>
-      isObject(d) && Array.isArray(d.classes)
-  );
+  try {
+    const res = await platformFetchJson(
+      '/api/parent/subject-teacher/info',
+      {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+      },
+      (d): d is { classes: Array<Record<string, unknown>> | null } =>
+        isObject(d) && (d.classes === null || Array.isArray(d.classes))
+    );
 
-  return res.classes
-    .filter((c) => isObject(c) && typeof c.id === 'number')
-    .map((c) => ({
-      id: c.id as number,
-      className:
-        typeof c.className === 'string'
-          ? c.className
-          : typeof c.class_name === 'string'
-          ? c.class_name
-          : `班级${c.id}`,
-      grade: typeof c.grade === 'string' ? c.grade : undefined,
-      gradeLevel:
-        typeof c.gradeLevel === 'string'
-          ? c.gradeLevel
-          : typeof c.grade_level === 'string'
-          ? c.grade_level
-          : undefined,
-    }));
+    if (!Array.isArray(res.classes)) return [];
+
+    return res.classes
+      .filter((c) => isObject(c) && typeof c.id === 'number')
+      .map((c) => ({
+        id: c.id as number,
+        className:
+          typeof c.className === 'string'
+            ? c.className
+            : typeof c.class_name === 'string'
+            ? c.class_name
+            : `班级${c.id}`,
+        grade: typeof c.grade === 'string' ? c.grade : undefined,
+        gradeLevel:
+          typeof c.gradeLevel === 'string'
+            ? c.gradeLevel
+            : typeof c.grade_level === 'string'
+            ? c.grade_level
+            : undefined,
+      }));
+  } catch (err) {
+    if (err instanceof PlatformError && (err.code === 'NO_CLASS' || err.code === 'CLASS_NOT_FOUND')) {
+      return [];
+    }
+    throw err;
+  }
 }
 
 export async function platformGetPublicClasses(options: {
@@ -375,6 +386,20 @@ export async function platformHealthCheck(): Promise<{ ok: boolean; latencyMs: n
     );
     return { ok: true, latencyMs: Date.now() - start };
   } catch (err) {
+    // Unified nginx/ngrok reverse proxies often forward /api/* to backend while /health falls back to frontend HTML
+    if (err instanceof PlatformError && (err.code === 'BAD_RESPONSE' || err.status === 404)) {
+      try {
+        await platformFetchJson(
+          '/api/auth/public/classes',
+          { method: 'GET', ignoreBreaker: true },
+          (d): d is { classes: unknown[] } => isObject(d) && Array.isArray(d.classes)
+        );
+        return { ok: true, latencyMs: Date.now() - start };
+      } catch (fallbackErr) {
+        const fallbackMsg = fallbackErr instanceof Error ? fallbackErr.message : '平台健康检查失败';
+        return { ok: false, latencyMs: Date.now() - start, error: fallbackMsg };
+      }
+    }
     const msg = err instanceof Error ? err.message : '平台健康检查失败';
     return { ok: false, latencyMs: Date.now() - start, error: msg };
   }
