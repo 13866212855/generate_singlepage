@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<!--
+  单点入口跳转页模板（部署在平台入口 nginx 上，与平台同源，读平台 localStorage 凭证后跳到目标应用）。
+  复制后改两处：
+    1. CAOZUOTI_PORT  → 目标应用对外的端口（如 7901）
+    2. /sso 路径      → 目标应用的单点接收路由（本模式约定固定为 /sso）
+  安装：D:\nginx\html\<目录名>\index.html，并在平台学生端的 server 块里加 location（见 references/deployment.md）。
+  行为：已登录平台 → 跳 目标应用/sso#t=<凭证>（凭证放 # 后不发给服务器，目标页读后立即清地址栏）；
+        未登录/过期 → 显示提示 + 目标应用独立登录兜底链接。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>进入操作题系统</title>
+<style>
+  body { margin: 0; font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif; background: #f1f5f9; color: #0f172a; }
+  .box { max-width: 440px; margin: 12vh auto 0; padding: 28px 24px; background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; text-align: center; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  p { font-size: 14px; line-height: 1.8; color: #475569; margin: 0 0 16px; }
+  .btn { display: inline-block; margin: 4px; padding: 10px 18px; background: #0d9488; color: #fff; text-decoration: none; border-radius: 8px; font-size: 14px; }
+  .btn.secondary { background: #fff; color: #334155; border: 1px solid #cbd5e1; }
+  .links { display: none; }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>高中信息技术会考 · 操作题系统</h1>
+  <p id="msg">正在使用个性化学习平台账号进入，请稍候...</p>
+  <p id="links" class="links">
+    <a class="btn" href="/">先登录个性化学习平台</a>
+    <a class="btn secondary" id="direct" href="/login">用账号密码登录操作题系统</a>
+  </p>
+</div>
+<script>
+(function () {
+  // 【改这里】目标应用在教师机上的端口
+  var CAOZUOTI_PORT = 7901;
+  // 平台学生端把登录凭证存在 localStorage 的 token 键里（接入前复核平台前端确认键名）
+  var TOKEN_KEY = 'token';
+
+  var token = '';
+  try {
+    token = window.localStorage.getItem(TOKEN_KEY) || '';
+  } catch (e) {
+    token = '';
+  }
+
+  // 平台与目标应用都按当前访问的主机名访问，端口不同
+  var base = 'http://' + (window.location.hostname || '192.168.123.3') + ':' + CAOZUOTI_PORT;
+
+  if (token) {
+    // 凭证放在 # 后面，浏览器不会把它发给服务器；目标应用读出后会立刻清掉地址栏
+    window.location.replace(base + '/sso#t=' + encodeURIComponent(token));
+    return;
+  }
+
+  document.getElementById('msg').innerHTML =
+    '还没有登录个性化学习平台，或者登录已过期。<br>请先登录平台，再从平台入口进入操作题系统。';
+  document.getElementById('direct').href = base + '/login';
+  document.getElementById('links').style.display = 'block';
+})();
+</script>
+</body>
+</html>

@@ -14,9 +14,9 @@ export interface AiProviderConfig {
 export const DEFAULT_AI_CONFIG: AiProviderConfig = {
   protocol: 'openai',
   baseUrl: 'https://apihub.agnes-ai.com/v1',
-  apiKey: '', // Empty means use server-side built-in Agnes AI default key
-  textModel: 'agnes-2.5-flash',
-  imageModel: 'agnes-image-2.1-flash',
+  apiKey: 'sk-vWM7RHG5n7bljBNi3GgHfygxqiKlUYrPWZLLSUByIGm4BiM9',
+  textModel: 'Agnes-2.5-flash',
+  imageModel: 'Agnes-Image-2.1-flash',
 };
 
 export interface GenerateTeachingOptions {
@@ -60,7 +60,7 @@ async function streamOpenAiProxyTurn(
       messages,
       baseUrl: config.baseUrl || undefined,
       apiKey: config.apiKey || undefined,
-      model: config.textModel || 'agnes-2.5-flash',
+      model: config.textModel || 'Agnes-2.5-flash',
     }),
     signal,
   });
@@ -153,7 +153,7 @@ export async function generateTeachingHtml(options: GenerateTeachingOptions): Pr
     const round = continuationCount;
     const baseStatus =
       round === 0
-        ? `正在连接 ${config.textModel || 'agnes-2.5-flash'}...`
+        ? `正在连接 ${config.textModel || 'Agnes-2.5-flash'}...`
         : `检测到输出截断，正在自动续写第 ${round} 次...`;
 
     onProgress?.({
@@ -233,6 +233,57 @@ export async function generateTeachingHtml(options: GenerateTeachingOptions): Pr
   };
 }
 
+/**
+ * 智能图片优化：将超大图片等比缩放至最长边不超过 1200px，
+ * 并转换为 WebP 高质量压缩格式，便于网络传输和手机端快速展示。
+ * 浏览器不支持 WebP 时自动回退为 JPEG；任何异常均安全返回原图。
+ */
+export async function optimizeImageDataUrl(
+  dataUrl: string,
+  maxEdge = 1200,
+  quality = 0.9
+): Promise<string> {
+  if (!dataUrl || typeof document === 'undefined' || !dataUrl.startsWith('data:')) {
+    return dataUrl;
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth;
+        const h = img.naturalHeight;
+        if (!w || !h) {
+          resolve(dataUrl);
+          return;
+        }
+        const scale = Math.min(1, maxEdge / Math.max(w, h));
+        const targetW = Math.max(1, Math.round(w * scale));
+        const targetH = Math.max(1, Math.round(h * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        const webp = canvas.toDataURL('image/webp', quality);
+        if (webp.startsWith('data:image/webp')) {
+          resolve(webp);
+        } else {
+          resolve(canvas.toDataURL('image/jpeg', quality));
+        }
+      } catch {
+        resolve(dataUrl);
+      }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
 export async function generateTeachingIllustration(
   config: AiProviderConfig,
   prompt: string,
@@ -246,7 +297,7 @@ export async function generateTeachingIllustration(
       size,
       baseUrl: config.baseUrl || undefined,
       apiKey: config.apiKey || undefined,
-      model: config.imageModel || 'agnes-image-2.1-flash',
+      model: config.imageModel || 'Agnes-Image-2.1-flash',
     }),
   });
 
@@ -254,5 +305,7 @@ export async function generateTeachingIllustration(
   if (!res.ok) {
     throw new Error(data?.error || `配图生成失败（HTTP ${res.status}）`);
   }
-  return data;
+
+  const optimizedDataUrl = await optimizeImageDataUrl(data.dataUrl);
+  return { ...data, dataUrl: optimizedDataUrl || data.dataUrl };
 }

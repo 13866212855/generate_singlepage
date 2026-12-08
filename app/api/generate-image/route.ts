@@ -23,8 +23,8 @@ export async function POST(req: NextRequest) {
     const baseUrl = normalizeBaseUrl(
       body.baseUrl?.trim() || process.env.AGNES_API_BASE_URL || 'https://apihub.agnes-ai.com/v1'
     );
-    const apiKey = body.apiKey?.trim() || process.env.AGNES_API_KEY || '';
-    const model = body.model?.trim() || process.env.AGNES_IMAGE_MODEL || 'agnes-image-2.1-flash';
+    const apiKey = body.apiKey?.trim() || process.env.AGNES_API_KEY || 'sk-vWM7RHG5n7bljBNi3GgHfygxqiKlUYrPWZLLSUByIGm4BiM9';
+    const model = body.model?.trim() || process.env.AGNES_IMAGE_MODEL || 'Agnes-Image-2.1-flash';
 
     if (!apiKey) {
       return NextResponse.json({ error: '未配置图片模型 API Key。' }, { status: 400 });
