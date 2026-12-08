@@ -117,12 +117,13 @@ async function streamSingleTurn(
   });
 
   if (!response.ok) {
-    let errText = '';
+    const rawBody = await response.text();
+    let errText = rawBody;
     try {
-      const errJson = await response.json();
-      errText = errJson?.error?.message || JSON.stringify(errJson);
+      const errJson = JSON.parse(rawBody);
+      errText = errJson?.error?.message || rawBody;
     } catch {
-      errText = await response.text();
+      // Non-JSON error body
     }
     throw new Error(translateGeminiError(response.status, errText));
   }

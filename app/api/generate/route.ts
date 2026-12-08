@@ -137,8 +137,10 @@ export async function POST(req: NextRequest) {
     const baseUrl = normalizeBaseUrl(
       body.baseUrl?.trim() || process.env.AGNES_API_BASE_URL || 'https://apihub.agnes-ai.com/v1'
     );
-    const apiKey = body.apiKey?.trim() || process.env.AGNES_API_KEY || 'sk-vWM7RHG5n7bljBNi3GgHfygxqiKlUYrPWZLLSUByIGm4BiM9';
-    const model = body.model?.trim() || process.env.AGNES_TEXT_MODEL || 'Agnes-2.5-flash';
+    const deprecatedKey = 'sk-vWM7RHG5n7bljBNi3GgHfygxqiKlUYrPWZLLSUByIGm4BiM9';
+    const clientKey = body.apiKey?.trim() === deprecatedKey ? '' : body.apiKey?.trim();
+    const apiKey = clientKey || process.env.AGNES_API_KEY?.trim() || '';
+    const model = body.model?.trim() || process.env.AGNES_TEXT_MODEL?.trim() || 'agnes-2.5-flash';
 
     if (!apiKey) {
       return NextResponse.json(
@@ -180,12 +182,13 @@ export async function POST(req: NextRequest) {
     });
 
     if (!upstreamRes.ok) {
-      let rawErr = '';
+      const rawBody = await upstreamRes.text();
+      let rawErr = rawBody;
       try {
-        const errJson = await upstreamRes.json();
-        rawErr = errJson?.error?.message || errJson?.message || JSON.stringify(errJson);
+        const errJson = JSON.parse(rawBody);
+        rawErr = errJson?.error?.message || errJson?.message || rawBody;
       } catch {
-        rawErr = await upstreamRes.text();
+        // Non-JSON upstream error body; keep rawBody
       }
       return NextResponse.json(
         { error: translateUpstreamError(upstreamRes.status, rawErr) },

@@ -14,9 +14,9 @@ export interface AiProviderConfig {
 export const DEFAULT_AI_CONFIG: AiProviderConfig = {
   protocol: 'openai',
   baseUrl: 'https://apihub.agnes-ai.com/v1',
-  apiKey: 'sk-vWM7RHG5n7bljBNi3GgHfygxqiKlUYrPWZLLSUByIGm4BiM9',
-  textModel: 'Agnes-2.5-flash',
-  imageModel: 'Agnes-Image-2.1-flash',
+  apiKey: '',
+  textModel: 'agnes-2.5-flash',
+  imageModel: 'agnes-image-2.1-flash',
 };
 
 export interface GenerateTeachingOptions {
@@ -66,12 +66,13 @@ async function streamOpenAiProxyTurn(
   });
 
   if (!res.ok) {
-    let errText = '';
+    const rawBody = await res.text();
+    let errText = rawBody;
     try {
-      const errJson = await res.json();
-      errText = errJson?.error || JSON.stringify(errJson);
+      const errJson = JSON.parse(rawBody);
+      errText = errJson?.error || rawBody;
     } catch {
-      errText = await res.text();
+      // Non-JSON error response (e.g. HTML 502/504)
     }
     throw new Error(errText || `生成请求失败（HTTP ${res.status}）`);
   }
@@ -301,11 +302,25 @@ export async function generateTeachingIllustration(
     }),
   });
 
-  const data = await res.json();
+  const rawBody = await res.text();
+  let data: { dataUrl?: string; url?: string; model?: string; error?: string } = {};
+  try {
+    data = JSON.parse(rawBody);
+  } catch {
+    if (!res.ok) {
+      throw new Error(rawBody || `配图生成失败（HTTP ${res.status}）`);
+    }
+    throw new Error('配图服务返回了非 JSON 响应，请稍后重试。');
+  }
   if (!res.ok) {
     throw new Error(data?.error || `配图生成失败（HTTP ${res.status}）`);
   }
 
-  const optimizedDataUrl = await optimizeImageDataUrl(data.dataUrl);
-  return { ...data, dataUrl: optimizedDataUrl || data.dataUrl };
+  const rawDataUrl = data.dataUrl || '';
+  const optimizedDataUrl = await optimizeImageDataUrl(rawDataUrl);
+  return {
+    dataUrl: optimizedDataUrl || rawDataUrl,
+    url: data.url || '',
+    model: data.model || config.imageModel || 'agnes-image-2.1-flash',
+  };
 }

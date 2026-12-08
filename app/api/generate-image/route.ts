@@ -28,8 +28,10 @@ export async function POST(req: NextRequest) {
     const baseUrl = normalizeBaseUrl(
       body.baseUrl?.trim() || process.env.AGNES_API_BASE_URL || 'https://apihub.agnes-ai.com/v1'
     );
-    const apiKey = body.apiKey?.trim() || process.env.AGNES_API_KEY || 'sk-vWM7RHG5n7bljBNi3GgHfygxqiKlUYrPWZLLSUByIGm4BiM9';
-    const model = body.model?.trim() || process.env.AGNES_IMAGE_MODEL || 'Agnes-Image-2.1-flash';
+    const deprecatedKey = 'sk-vWM7RHG5n7bljBNi3GgHfygxqiKlUYrPWZLLSUByIGm4BiM9';
+    const clientKey = body.apiKey?.trim() === deprecatedKey ? '' : body.apiKey?.trim();
+    const apiKey = clientKey || process.env.AGNES_API_KEY?.trim() || '';
+    const model = body.model?.trim() || process.env.AGNES_IMAGE_MODEL?.trim() || 'agnes-image-2.1-flash';
 
     if (!apiKey) {
       return NextResponse.json({ error: '未配置图片模型 API Key。' }, { status: 400 });
@@ -50,12 +52,13 @@ export async function POST(req: NextRequest) {
     });
 
     if (!res.ok) {
-      let errMsg = '';
+      const rawBody = await res.text();
+      let errMsg = rawBody;
       try {
-        const errJson = await res.json();
-        errMsg = errJson?.error?.message || errJson?.message || JSON.stringify(errJson);
+        const errJson = JSON.parse(rawBody);
+        errMsg = errJson?.error?.message || errJson?.message || rawBody;
       } catch {
-        errMsg = await res.text();
+        // Non-JSON upstream error body
       }
       return NextResponse.json(
         { error: `图片生成失败（HTTP ${res.status}）：${errMsg}` },

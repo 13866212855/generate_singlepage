@@ -176,6 +176,9 @@ export default function GeneratorWorkspace({
         const savedCfg = localStorage.getItem(LS_CONFIG);
         if (savedCfg) {
           const parsedCfg = JSON.parse(savedCfg) as Partial<AiProviderConfig>;
+          if (parsedCfg.apiKey === 'sk-vWM7RHG5n7bljBNi3GgHfygxqiKlUYrPWZLLSUByIGm4BiM9') {
+            parsedCfg.apiKey = '';
+          }
           setAiConfig({ ...DEFAULT_AI_CONFIG, ...parsedCfg });
         }
       } catch {
